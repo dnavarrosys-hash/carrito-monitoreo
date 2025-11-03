@@ -1,16 +1,15 @@
 // --- CONFIGURACIÓN DE API ---
-const API_URL = "http://54.88.143.116:5500/api"; // Tu controller usa un Blueprint en /api
+// Tu controller usa un Blueprint, así que añadimos /api
+const API_URL = "http://54.88.143.116:5500/api"; 
 const SOCKET_IO_URL = "http://54.88.143.116:5500"; 
 const DISPOSITIVO_ID = 1; 
 
 // --- TABLAS DE MAPEO ---
-// (Para traducir la clave de 'nuevo_obstaculo' ya que el PUSH no trae el texto)
+// Necesarias para el PUSH de 'inicio_maniobra' (el fallback)
+// y para el FETCH de 'ultimo_obstaculo' si el SP no devuelve texto.
 const tablaObstaculos = {
-    1: "Adelante",
-    2: "Adelante-Izquierda",
-    3: "Adelante-Derecha",
-    4: "Adelante-Izquierda-Derecha",
-    5: "Retrocede",
+    1: "Adelante", 2: "Adelante-Izquierda", 3: "Adelante-Derecha",
+    4: "Adelante-Izquierda-Derecha", 5: "Retrocede",
 };
 
 // Ejecutar cuando el contenido del DOM esté cargado
@@ -24,8 +23,16 @@ document.addEventListener('DOMContentLoaded', () => {
     const listaMovimientos = document.getElementById('lista-movimientos');
     const listaObstaculos = document.getElementById('lista-obstaculos');
 
-    // --- FUNCIÓN GENÉRICA PARA POBLAR LISTAS (Fetch inicial) ---
-    function populateList(listElement, data, propertyKey, emptyText = 'No hay datos') {
+    // --- FUNCIÓN GENÉRICA PARA POBLAR LISTAS ---
+    /**
+     * Llena una lista (UL) con datos de un array de objetos.
+     * @param {HTMLElement} listElement - El elemento <ul> a llenar.
+     * @param {Array<Object>} data - El array de objetos.
+     * @param {string} primaryKey - La clave principal (ej. "status_texto")
+     * @param {string} [fallbackKey=null] - Clave alternativa (ej. "descripcion")
+     * @param {string} [emptyText='No hay datos'] - Texto si no hay datos.
+     */
+    function populateList(listElement, data, primaryKey, fallbackKey = null, emptyText = 'No hay datos') {
         if (!listElement) return;
         listElement.innerHTML = ''; 
 
@@ -39,14 +46,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
         data.forEach(item => {
             const li = document.createElement('li');
-            // Tu controller.py usa nombres de columna de la BD, ej: nombre_secuencia
-            li.textContent = item[propertyKey] || 'Dato inválido';
+            // Intenta con la clave primaria, si no, usa la alternativa
+            const texto = item[primaryKey] || item[fallbackKey] || 'Dato inválido';
+            li.textContent = texto;
             listElement.appendChild(li);
         });
     }
 
     /**
      * Añade un item en tiempo real a una lista (desde WebSocket)
+     * @param {HTMLElement} listElement - El elemento <ul>
+     * @param {string} text - El texto a añadir
      */
     function addRealTimeItem(listElement, text) {
         // Quitar "Cargando..." o "No hay datos" si es el primer item
@@ -73,8 +83,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const response = await fetch(`${API_URL}/movimiento/ultimo/${DISPOSITIVO_ID}`);
             if (!response.ok) throw new Error(`Error ${response.status}`);
             const data = await response.json();
-            // Asumo que tu SP devuelve 'status_texto' o 'descripcion'
-            statusMovimiento.textContent = data.status_texto || data.descripcion || 'Sin datos';
+            // Robusto: Acepta 'status_texto' o 'descripcion'
+            const textoMovimiento = data.status_texto || data.descripcion || 'Sin datos';
+            statusMovimiento.textContent = textoMovimiento;
         } catch (error) {
             console.error("Error fetchUltimoMovimiento:", error);
             statusMovimiento.textContent = 'Error';
@@ -87,7 +98,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const response = await fetch(`${API_URL}/obstaculo/ultimo/${DISPOSITIVO_ID}`);
             if (!response.ok) throw new Error(`Error ${response.status}`);
             const data = await response.json();
-            // Asumo que tu SP devuelve 'status_texto'
+            // Robusto: Acepta 'status_texto' o traduce la 'status_clave'
             const textoObstaculo = data.status_texto || tablaObstaculos[data.status_clave] || 'Sin datos';
             statusObstaculo.textContent = textoObstaculo;
         } catch (error) {
@@ -102,27 +113,25 @@ document.addEventListener('DOMContentLoaded', () => {
             const response = await fetch(`${API_URL}/secuencia/historial/${DISPOSITIVO_ID}`);
             if (!response.ok) throw new Error(`Error ${response.status}`);
             const data = await response.json();
-            // Tu SP devuelve 'nombre_secuencia'
-            populateList(listaSecuencias, data, 'nombre_secuencia', 'No hay secuencias');
+            // La API devuelve 'nombre_secuencia'
+            populateList(listaSecuencias, data, 'nombre_secuencia', null, 'No hay secuencias');
         } catch (error) {
             console.error("Error fetchHistorialSecuencias:", error);
-            populateList(listaSecuencias, [], 'nombre_secuencia', 'Error al cargar');
+            populateList(listaSecuencias, [], 'nombre_secuencia', null, 'Error al cargar');
         }
     }
 
-    // 1.3. Obtener Historial de Movimientos
+    // 1.3. Obtener Historial de Movimientos (para "Dato inválido")
     async function fetchHistorialMovimientos() {
         try {
             const response = await fetch(`${API_URL}/movimiento/historial/${DISPOSITIVO_ID}`);
             if (!response.ok) throw new Error(`Error ${response.status}`);
             const data = await response.json();
-            // Asumo 'status_texto' o 'descripcion'
-            // --- ¡AQUÍ ESTÁ LA CORRECCIÓN! ---
-            // Cambiamos 'descripcion' por 'status_texto' para que coincida con tu API
-            populateList(listaMovimientos, data, 'status_texto', 'No hay movimientos');
+            // Robusto: Acepta 'status_texto' o 'descripcion'
+            populateList(listaMovimientos, data, 'status_texto', 'descripcion', 'No hay movimientos');
         } catch (error) {
             console.error("Error fetchHistorialMovimientos:", error);
-            populateList(listaMovimientos, [], 'status_texto', 'Error al cargar');
+            populateList(listaMovimientos, [], 'status_texto', 'descripcion', 'Error al cargar');
         }
     }
 
@@ -132,11 +141,17 @@ document.addEventListener('DOMContentLoaded', () => {
             const response = await fetch(`${API_URL}/obstaculo/historial/${DISPOSITIVO_ID}`);
             if (!response.ok) throw new Error(`Error ${response.status}`);
             const data = await response.json();
-            // Asumo 'status_texto'
-            populateList(listaObstaculos, data, 'status_texto', 'No hay obstáculos');
+            // Robusto: Acepta 'status_texto' o traduce 'status_clave'
+            // (Aunque tu SP de historial ya debe devolver el texto)
+            data.forEach(item => {
+                if (!item.status_texto && item.status_clave) {
+                    item.status_texto = tablaObstaculos[item.status_clave] || "Obstáculo desconocido";
+                }
+            });
+            populateList(listaObstaculos, data, 'status_texto', null, 'No hay obstáculos');
         } catch (error) {
             console.error("Error fetchHistorialObstaculos:", error);
-            populateList(listaObstaculos, [], 'status_texto', 'Error al cargar');
+            populateList(listaObstaculos, [], 'status_texto', null, 'Error al cargar');
         }
     }
     
@@ -146,55 +161,47 @@ document.addEventListener('DOMContentLoaded', () => {
         console.log("Intentando conectar a Socket.IO en:", SOCKET_IO_URL);
         const socket = io(SOCKET_IO_URL, {});
 
-        socket.on('connect', () => {
-            console.log("¡Conectado a Socket.IO! ID:", socket.id);
-        });
-
-        socket.on('disconnect', (reason) => {
-            console.warn("Desconectado de Socket.IO:", reason);
-        });
-
-        socket.on('connect_error', (error) => {
-            console.error("Error de conexión Socket.IO:", error.message);
-        });
+        socket.on('connect', () => console.log("¡Conectado a Socket.IO! ID:", socket.id));
+        socket.on('disconnect', (reason) => console.warn("Desconectado de Socket.IO:", reason));
+        socket.on('connect_error', (error) => console.error("Error de conexión Socket.IO:", error.message));
 
         // --- Escuchamos TUS eventos PUSH ---
 
-        // Evento: 'nuevo_movimiento' (de enviar_movimiento)
+        // Evento: 'nuevo_movimiento'
+        // Lo emite: enviar_movimiento() Y liberar_obstaculo() (por cada paso)
         socket.on('nuevo_movimiento', (data) => {
             console.log("PUSH 'nuevo_movimiento':", data);
-            if (data && data.status_texto) {
-                statusMovimiento.textContent = data.status_texto;
-                addRealTimeItem(listaMovimientos, data.status_texto);
+            const textoMovimiento = data.status_texto || data.descripcion; // Ser robustos
+            if (data && textoMovimiento) {
+                statusMovimiento.textContent = textoMovimiento;
+                addRealTimeItem(listaMovimientos, textoMovimiento);
             }
         });
 
-        // Evento: 'paso_secuencia' (de repetir_secuencia_paso)
-        // Esto resuelve tu Problema 2: se verán los pasos de la secuencia en la lista
+        // Evento: 'paso_secuencia'
+        // Lo emite: repetir_secuencia_paso()
         socket.on('paso_secuencia', (data) => {
             console.log("PUSH 'paso_secuencia':", data);
-            if (data && data.descripcion) {
-                statusMovimiento.textContent = data.descripcion;
-                addRealTimeItem(listaMovimientos, data.descripcion);
+            const textoMovimiento = data.descripcion || data.status_texto; // Ser robustos
+            if (data && textoMovimiento) {
+                statusMovimiento.textContent = textoMovimiento;
+                addRealTimeItem(listaMovimientos, textoMovimiento);
             }
         });
 
-        // Evento: 'nuevo_obstaculo' (de agregar_obstaculo)
+        // Evento: 'nuevo_obstaculo'
+        // Lo emite: agregar_obstaculo()
         socket.on('nuevo_obstaculo', (data) => {
-            // --- ¡AQUÍ ESTÁ LA CORRECCIÓN! ---
-            // Este evento solo confirma el registro en la BD.
-            // El evento 'inicio_maniobra' se encargará de actualizar la UI.
-            console.log("PUSH 'nuevo_obstaculo' (registro en BD):", data);
-            
-            // if (data && data.status_clave) {  <--- LÍNEAS ELIMINADAS
-            //     const textoObstaculo = tablaObstaculos[data.status_clave] || "Obstáculo desconocido";
-            //     statusObstaculo.textContent = textoObstaculo;
-            //     addRealTimeItem(listaObstaculos, textoObstaculo);
-            // }
+            console.log("PUSH 'nuevo_obstaculo':", data);
+            // Tu controller.py ahora envía 'status_texto'
+            if (data && data.status_texto) {
+                statusObstaculo.textContent = data.status_texto;
+                addRealTimeItem(listaObstaculos, data.status_texto);
+            }
         });
         
-        // Evento: 'nueva_secuencia' (de crear_secuencia)
-        // Esto resuelve tu Problema 1: se verá la secuencia nueva en la lista
+        // Evento: 'nueva_secuencia'
+        // Lo emite: crear_secuencia()
         socket.on('nueva_secuencia', (data) => {
             console.log("PUSH 'nueva_secuencia':", data);
             if (data && data.nombre_secuencia) {
@@ -202,20 +209,15 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
 
-        // Evento: 'inicio_maniobra' (de liberar_obstaculo)
+        // Evento: 'inicio_maniobra' (FALLBACK)
+        // Lo emite: liberar_obstaculo() (solo si el SP NO devuelve una lista)
         socket.on('inicio_maniobra', (data) => {
-            console.log("PUSH 'inicio_maniobra':", data);
-            
-            // --- ¡AQUÍ ESTÁ LA CORRECCIÓN! ---
-            // 1. Traducimos la clave (ej: 5) al texto (ej: "Retrocede")
-            const textoObstaculo = tablaObstaculos[data.obstaculo_clave] || "Obstáculo desconocido";
-            
-            // 2. Creamos el texto descriptivo
-            // const textoManiobra = `Iniciando maniobra: ${textoObstaculo}`; // <--- LÍNEA ELIMINADA
-            
-            // 3. Actualizamos la UI
-            statusObstaculo.textContent = textoObstaculo; // <--- LÍNEA MODIFICADA
-            addRealTimeItem(listaObstaculos, textoObstaculo); // <--- LÍNEA MODIFICADA
+            console.log("PUSH 'inicio_maniobra' (Fallback):", data);
+            // Tu controller.py envía 'status_texto' en este fallback
+            if (data && data.status_texto) {
+                statusObstaculo.textContent = data.status_texto;
+                addRealTimeItem(listaObstaculos, data.status_texto);
+            }
         });
     }
 
@@ -230,13 +232,4 @@ document.addEventListener('DOMContentLoaded', () => {
     
     // 2. Iniciar la conexión Socket.IO para actualizaciones en tiempo real
     connectSocketIO();
-
 });
-
-
-
-
-
-
-
-
